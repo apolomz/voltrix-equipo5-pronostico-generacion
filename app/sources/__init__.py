@@ -21,6 +21,7 @@ from .models import (
     SeriePlanta,
 )
 from .reportes import AsyncReportesClient, ReportesClient, normalizar_fecha_rfc3339, validar_rango_reportes
+from .telemetria import AsyncTelemetriaClient, TelemetriaClient
 
 __all__ = [
     "Activo",
@@ -28,6 +29,7 @@ __all__ = [
     "AsyncClienteHttp",
     "AsyncInventarioClient",
     "AsyncReportesClient",
+    "AsyncTelemetriaClient",
     "ClienteHttp",
     "ConfiguracionIncompletaError",
     "DatosNoDisponiblesError",
@@ -43,6 +45,7 @@ __all__ = [
     "ReportesClient",
     "ResultadoSeries",
     "SeriePlanta",
+    "TelemetriaClient",
     "formatear_rfc3339",
     "normalizar_fecha_rfc3339",
     "validar_id_activo",

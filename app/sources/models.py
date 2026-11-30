@@ -5,12 +5,15 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 import re
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 REGEX_PLANTA_ID = re.compile(r"^PL-(0[0-7][1-9]|0[1-8]0)$")
 REGEX_ACTIVO_ID = re.compile(r"^PL-(0[0-7][1-9]|0[1-8]0)-(PS|TB|BB)-\d{2}$")
+
+TipoEstadoLectura = Literal["operativo", "en_mantenimiento", "fuera_de_servicio"]
+TipoActivoLectura = Literal["panel_solar", "turbina", "banco_baterias"]
 
 
 class ModeloUpstream(BaseModel):
@@ -116,7 +119,7 @@ class Lectura(ModeloUpstream):
     metrica: str
     valor: float
     unidad: str = ""
-    estado_reportado: str | None = Field(
+    estado_reportado: TipoEstadoLectura | None = Field(
         default=None,
         validation_alias=AliasChoices("estadoReportado", "estado_reportado"),
     )
