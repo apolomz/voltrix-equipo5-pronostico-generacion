@@ -10,13 +10,24 @@ from .errors import (
 )
 from .http import AsyncClienteHttp, ClienteHttp, formatear_rfc3339, validar_y_formatear_rango_rfc3339
 from .inventario import AsyncInventarioClient, InventarioClient, validar_id_activo, validar_id_planta
-from .models import Activo, Agregado, Lectura, Planta, PuntoSerie, ResultadoSeries, SeriePlanta
+from .models import (
+    Activo,
+    Agregado,
+    Lectura,
+    Planta,
+    PuntoSerie,
+    ReporteGeneracion,
+    ResultadoSeries,
+    SeriePlanta,
+)
+from .reportes import AsyncReportesClient, ReportesClient, normalizar_fecha_rfc3339, validar_rango_reportes
 
 __all__ = [
     "Activo",
     "Agregado",
     "AsyncClienteHttp",
     "AsyncInventarioClient",
+    "AsyncReportesClient",
     "ClienteHttp",
     "ConfiguracionIncompletaError",
     "DatosNoDisponiblesError",
@@ -28,10 +39,14 @@ __all__ = [
     "PlantaNoEncontradaError",
     "PuntoSerie",
     "RangoInvalidoError",
+    "ReporteGeneracion",
+    "ReportesClient",
     "ResultadoSeries",
     "SeriePlanta",
     "formatear_rfc3339",
+    "normalizar_fecha_rfc3339",
     "validar_id_activo",
     "validar_id_planta",
+    "validar_rango_reportes",
     "validar_y_formatear_rango_rfc3339",
 ]

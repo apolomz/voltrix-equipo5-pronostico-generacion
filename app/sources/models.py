@@ -128,6 +128,10 @@ class Agregado(ModeloUpstream):
         default=None,
         validation_alias=AliasChoices("activoId", "activo_id"),
     )
+    tipo_activo: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("tipoActivo", "tipo_activo"),
+    )
     granularidad: str = "dia"
     periodo_inicio: datetime = Field(
         validation_alias=AliasChoices("periodoInicio", "periodo_inicio")
@@ -147,6 +151,10 @@ class Agregado(ModeloUpstream):
         default=None,
         validation_alias=AliasChoices("potenciaMaximaKw", "potencia_maxima_kw"),
     )
+    numero_lecturas: int | None = Field(
+        default=None,
+        validation_alias=AliasChoices("numeroLecturas", "numero_lecturas"),
+    )
     capacidad_nominal_kw: float | None = Field(
         default=None,
         validation_alias=AliasChoices("capacidadNominalKw", "capacidad_nominal_kw"),
@@ -155,10 +163,13 @@ class Agregado(ModeloUpstream):
         default=None,
         validation_alias=AliasChoices("factorPlanta", "factor_planta"),
     )
-    numero_lecturas: int | None = Field(
+    generado_en: datetime | str | None = Field(
         default=None,
-        validation_alias=AliasChoices("numeroLecturas", "numero_lecturas"),
+        validation_alias=AliasChoices("generadoEn", "generado_en"),
     )
+
+
+ReporteGeneracion = Agregado
 
 
 @dataclass(frozen=True)
