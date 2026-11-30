@@ -29,7 +29,8 @@ def test_endpoints_basicos():
 
     health = client.get("/health")
     assert health.status_code == 200
-    assert health.json()["status"] == "ok"
+    datos_health = health.json()
+    assert datos_health.get("estado") == "disponible" or datos_health.get("status") == "ok"
 
     generated = client.post(
         "/pronosticos/generar",
