@@ -9,6 +9,31 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import os
+from pathlib import Path
+
+
+def _cargar_env_local() -> None:
+    """Carga variables desde archivo .env local si no están ya en os.environ."""
+    rutas = [
+        Path(".env"),
+        Path(__file__).resolve().parent.parent / ".env",
+        Path("/app/.env"),
+    ]
+    for ruta in rutas:
+        if ruta.exists() and ruta.is_file():
+            try:
+                for linea in ruta.read_text(encoding="utf-8").splitlines():
+                    linea = linea.strip()
+                    if not linea or linea.startswith("#") or "=" not in linea:
+                        continue
+                    k, v = linea.split("=", 1)
+                    k = k.strip()
+                    v = v.strip().strip("'\"")
+                    if k and k not in os.environ:
+                        os.environ[k] = v
+                break
+            except Exception:
+                pass
 
 
 def _bool(nombre: str, defecto: bool) -> bool:
@@ -96,6 +121,7 @@ class Config:
 
     @classmethod
     def desde_entorno(cls) -> "Config":
+        _cargar_env_local()
         backend = os.getenv("PARALLEL_BACKEND", "thread").strip().lower()
         if backend not in {"thread", "process", "auto"}:
             backend = "thread"

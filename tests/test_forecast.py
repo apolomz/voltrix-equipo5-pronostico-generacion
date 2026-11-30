@@ -23,7 +23,8 @@ def test_calculo_paralelo_con_varias_plantas():
     assert np.allclose(resultado[0]["predicciones"], [4.0, 5.0])
 
 
-def test_endpoints_basicos():
+def test_endpoints_basicos(monkeypatch):
+    monkeypatch.setenv("DEMO_MODE", "true")
     store.limpiar()
     client = TestClient(app)
 
