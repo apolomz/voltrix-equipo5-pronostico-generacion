@@ -11,7 +11,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from . import store
-from .demo_data import obtener_historico_demo
+from .config import Config
 from .forecast import calcular_distribuido, calcular_secuencial
 from .schemas import (
     DetalleError,
@@ -25,6 +25,7 @@ from .schemas import (
     RespuestaSalud,
     SolicitudGeneracion,
 )
+from .sources import DataInputService, ErrorDatos
 
 logging.basicConfig(
     level=logging.INFO,
@@ -112,6 +113,26 @@ async def manejar_service_error(request: Request, exc: ServiceError) -> JSONResp
     )
 
 
+@app.exception_handler(ErrorDatos)
+async def manejar_error_datos(request: Request, exc: ErrorDatos) -> JSONResponse:
+    request_id = getattr(request.state, "request_id", str(uuid.uuid4()))
+    detalles = [
+        DetalleError(campo=str(d.get("campo", "general")), problema=str(d.get("problema", "")))
+        for d in exc.detalles
+    ] if exc.detalles else None
+    cuerpo = ErrorResponse(
+        codigo=exc.codigo,
+        mensaje=exc.mensaje,
+        requestId=request_id,
+        detalles=detalles,
+    )
+    return JSONResponse(
+        status_code=exc.status_code,
+        content=cuerpo.model_dump(exclude_none=True),
+        headers=exc.headers,
+    )
+
+
 @app.exception_handler(RequestValidationError)
 async def manejar_validacion_error(request: Request, exc: RequestValidationError) -> JSONResponse:
     request_id = getattr(request.state, "request_id", str(uuid.uuid4()))
@@ -137,12 +158,20 @@ async def manejar_validacion_error(request: Request, exc: RequestValidationError
 @app.get("/health", response_model=RespuestaSalud, tags=["Operación"])
 def health() -> RespuestaSalud:
     tiempo_activo = int(time.monotonic() - INICIO_SERVICIO)
-
+    config = Config.desde_entorno()
+    dependencias = {
+        "inventario": "configurado" if config.inventario_url else "no_configurado",
+        "reportes": "configurado" if config.reportes_url else "no_configurado",
+        "telemetria": "configurado" if config.telemetria_url else "no_configurado",
+    }
     return RespuestaSalud(
         estado="disponible",
         baseDatos="ok",
         version="1.0.0",
         tiempoActivoSeg=tiempo_activo,
+        modoDemo=config.demo_mode,
+        demoFallback=config.demo_fallback,
+        dependencias=dependencias,
     )
 
 
@@ -167,6 +196,8 @@ def obtener_contrato_yaml() -> Response:
 )
 def generar_pronosticos(
     solicitud: SolicitudGeneracion,
+    request: Request,
+    response: Response,
     modo: ModoEjecucion = Query(
         default=ModoEjecucion.PARALELO,
         description="Modo de ejecución: secuencial (línea base) o paralelo.",
@@ -187,17 +218,30 @@ def generar_pronosticos(
         )
 
     try:
+        config = Config.desde_entorno()
+        request_id = getattr(request.state, "request_id", None)
         frecuencia = solicitud.frecuencia.value
-        tareas = []
-        historicos_por_planta: dict[str, list[dict]] = {}
 
-        for planta_id in solicitud.planta_ids:
-            historico = obtener_historico_demo(planta_id, frecuencia)
-            historicos_por_planta[planta_id] = historico
+        data_service = DataInputService(config)
+        try:
+            resultado_series = data_service.obtener_series(
+                solicitud.planta_ids,
+                frecuencia,
+                desde=solicitud.desde,
+                hasta=solicitud.hasta,
+                request_id=request_id,
+            )
+        finally:
+            data_service.cerrar()
+
+        tareas = []
+        series_por_planta = {}
+        for serie in resultado_series.series:
+            series_por_planta[serie.planta_id] = serie.puntos
             tareas.append(
                 (
-                    planta_id,
-                    [punto["generacion_kwh"] for punto in historico],
+                    serie.planta_id,
+                    [punto.generacion_kwh for punto in serie.puntos],
                     solicitud.horizonte_periodos,
                 )
             )
@@ -211,7 +255,7 @@ def generar_pronosticos(
         else:
             backend, resultados = calcular_distribuido(tareas, max_workers=workers)
             modo_efectivo = ModoEjecucion.PARALELO
-            configurados = workers or int(os.getenv("MAX_WORKERS", "2"))
+            configurados = workers or config.max_workers
             nucleos = os.cpu_count() or 1
             workers_usados = max(1, min(configurados, nucleos, len(tareas)))
         duracion_ms = max(0, round((time.perf_counter() - inicio_calculo) * 1000))
@@ -222,7 +266,10 @@ def generar_pronosticos(
 
         for resultado in resultados:
             planta_id = resultado["planta_id"]
-            ultimo_periodo = historicos_por_planta[planta_id][-1]["periodo"]
+            puntos_hist = series_por_planta.get(planta_id, [])
+            ultimo_periodo = (
+                puntos_hist[-1].periodo if puntos_hist else datetime.now(timezone.utc)
+            )
             puntos = [
                 PuntoPronostico(
                     periodo=ultimo_periodo + paso * (indice + 1),
@@ -239,9 +286,14 @@ def generar_pronosticos(
             store.guardar(pronostico)
             pronosticos.append(pronostico)
 
+        response.headers["X-Modo-Datos"] = (
+            "demo" if resultado_series.origen_datos == "demo" else "real"
+        )
+
         return RespuestaGeneracion(
             modo_ejecucion=modo_efectivo,
             backend_paralelismo=backend,
+            origen_datos=resultado_series.origen_datos,
             cantidad_plantas=len(pronosticos),
             pronosticos=pronosticos,
             metricas=MetricasProcesamiento(
@@ -250,6 +302,7 @@ def generar_pronosticos(
                 elementos=len(pronosticos),
                 duracionMs=duracion_ms,
             ),
+            advertencias=resultado_series.advertencias,
         )
     finally:
         _SEMAFORO_GENERACION.release()

@@ -21,6 +21,7 @@ from .models import (
     SeriePlanta,
 )
 from .reportes import AsyncReportesClient, ReportesClient, normalizar_fecha_rfc3339, validar_rango_reportes
+from .service import DataInputService
 from .telemetria import AsyncTelemetriaClient, TelemetriaClient
 
 __all__ = [
@@ -32,6 +33,7 @@ __all__ = [
     "AsyncTelemetriaClient",
     "ClienteHttp",
     "ConfiguracionIncompletaError",
+    "DataInputService",
     "DatosNoDisponiblesError",
     "DependenciaError",
     "ErrorDatos",

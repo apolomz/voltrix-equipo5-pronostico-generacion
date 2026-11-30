@@ -71,10 +71,7 @@ class RespuestaGeneracion(BaseModel):
     cantidad_plantas: int
     pronosticos: list[PronosticoPlanta]
     metricas: MetricasProcesamiento
-    advertencia: str = (
-        "Prototipo académico: se usan datos simulados. La integración real con "
-        "Inventario, Telemetría y Reportes está pendiente de acordar sus contratos."
-    )
+    advertencias: list[str] = []
 
 
 class RespuestaSalud(BaseModel):
@@ -82,6 +79,9 @@ class RespuestaSalud(BaseModel):
     baseDatos: Literal["ok", "error"] = "ok"
     version: str = "1.0.0"
     tiempoActivoSeg: int = Field(ge=0)
+    modoDemo: bool = True
+    demoFallback: bool = False
+    dependencias: dict[str, str] | None = None
 
 
 class DetalleError(BaseModel):

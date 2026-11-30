@@ -13,16 +13,8 @@ from app.sources.errors import (
     PlantaNoEncontradaError,
 )
 from app.sources.http import ClienteHttp
-
-try:
-    from app.sources.service import DataInputService
-except ImportError:
-    DataInputService = None
-
-try:
-    from app.sources.telemetria import TelemetriaClient
-except ImportError:
-    TelemetriaClient = None
+from app.sources.service import DataInputService
+from app.sources.telemetria import TelemetriaClient
 
 DESDE = datetime(2026, 11, 1, tzinfo=timezone.utc)
 HASTA = datetime(2026, 11, 2, tzinfo=timezone.utc)
@@ -108,7 +100,6 @@ def _handler(reportes_vacio: bool = False, telemetria: bool = False):
     return handler
 
 
-@pytest.mark.skipif(DataInputService is None, reason="DataInputService pendiente de integración")
 def test_data_service_usa_reportes():
     cliente = httpx.Client(transport=httpx.MockTransport(_handler()))
     servicio = DataInputService(_config(), http_client=cliente)
@@ -123,7 +114,6 @@ def test_data_service_usa_reportes():
     assert resultado.series[0].puntos[0].generacion_kwh == 10.0
 
 
-@pytest.mark.skipif(DataInputService is None, reason="DataInputService pendiente de integración")
 def test_data_service_cae_a_telemetria():
     cliente = httpx.Client(transport=httpx.MockTransport(_handler(reportes_vacio=True, telemetria=True)))
     servicio = DataInputService(_config(), http_client=cliente)
@@ -138,7 +128,6 @@ def test_data_service_cae_a_telemetria():
     assert any("Telemetría" in aviso for aviso in resultado.advertencias)
 
 
-@pytest.mark.skipif(DataInputService is None, reason="DataInputService pendiente de integración")
 def test_data_service_planta_desconocida():
     cliente = httpx.Client(transport=httpx.MockTransport(_handler()))
     servicio = DataInputService(_config(validar_activos=False), http_client=cliente)
@@ -149,7 +138,6 @@ def test_data_service_planta_desconocida():
         servicio.cerrar()
 
 
-@pytest.mark.skipif(DataInputService is None, reason="DataInputService pendiente de integración")
 def test_data_service_configuracion_incompleta():
     servicio = DataInputService(_config(inventario_url=None, validar_activos=False))
     try:
@@ -178,7 +166,6 @@ def test_cliente_http_reintenta_503_y_propaga_headers():
     assert llamadas[1].headers["X-Request-Id"] == "req-123"
 
 
-@pytest.mark.skipif(TelemetriaClient is None, reason="TelemetriaClient pendiente de implementación")
 def test_telemetria_sigue_x_next_offset():
     def handler(request: httpx.Request) -> httpx.Response:
         offset = int(request.url.params.get("offset", "0"))
@@ -224,7 +211,6 @@ def test_telemetria_sigue_x_next_offset():
     assert len(lecturas) == 3
 
 
-@pytest.mark.skipif(DataInputService is None, reason="DataInputService pendiente de integración")
 def test_inventario_caido_devuelve_502():
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(503, json={"mensaje": "sin servicio"})
@@ -239,7 +225,6 @@ def test_inventario_caido_devuelve_502():
     assert exc.value.status_code == 502
 
 
-@pytest.mark.skipif(DataInputService is None, reason="DataInputService pendiente de integración")
 def test_demo_fallback_completa_plantas_sin_datos():
     cliente = httpx.Client(transport=httpx.MockTransport(_handler(reportes_vacio=True, telemetria=False)))
     servicio = DataInputService(
