@@ -106,10 +106,12 @@ async def manejar_service_error(request: Request, exc: ServiceError) -> JSONResp
         requestId=request_id,
         detalles=exc.detalles,
     )
+    headers = dict(exc.headers or {})
+    headers["X-Request-Id"] = request_id
     return JSONResponse(
         status_code=exc.status_code,
         content=cuerpo.model_dump(exclude_none=True),
-        headers=exc.headers,
+        headers=headers,
     )
 
 
@@ -126,10 +128,12 @@ async def manejar_error_datos(request: Request, exc: ErrorDatos) -> JSONResponse
         requestId=request_id,
         detalles=detalles,
     )
+    headers = dict(exc.headers or {})
+    headers["X-Request-Id"] = request_id
     return JSONResponse(
         status_code=exc.status_code,
         content=cuerpo.model_dump(exclude_none=True),
-        headers=exc.headers,
+        headers=headers,
     )
 
 
@@ -152,6 +156,40 @@ async def manejar_validacion_error(request: Request, exc: RequestValidationError
     return JSONResponse(
         status_code=400,
         content=cuerpo.model_dump(exclude_none=True),
+        headers={"X-Request-Id": request_id},
+    )
+
+
+@app.exception_handler(ValueError)
+async def manejar_value_error(request: Request, exc: ValueError) -> JSONResponse:
+    request_id = getattr(request.state, "request_id", str(uuid.uuid4()))
+    cuerpo = ErrorResponse(
+        codigo="SOLICITUD_INVALIDA",
+        mensaje=str(exc),
+        requestId=request_id,
+        detalles=[DetalleError(campo="datos", problema=str(exc))],
+    )
+    return JSONResponse(
+        status_code=422,
+        content=cuerpo.model_dump(exclude_none=True),
+        headers={"X-Request-Id": request_id},
+    )
+
+
+@app.exception_handler(Exception)
+async def manejar_error_inesperado(request: Request, exc: Exception) -> JSONResponse:
+    request_id = getattr(request.state, "request_id", str(uuid.uuid4()))
+    logger.exception("Error no controlado procesando request_id=%s: %s", request_id, exc)
+    cuerpo = ErrorResponse(
+        codigo="ERROR_INTERNO",
+        mensaje="Ocurrió un error interno no controlado en el servidor.",
+        requestId=request_id,
+        detalles=[DetalleError(campo="servidor", problema=str(exc))],
+    )
+    return JSONResponse(
+        status_code=500,
+        content=cuerpo.model_dump(exclude_none=True),
+        headers={"X-Request-Id": request_id},
     )
 
 

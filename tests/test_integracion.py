@@ -264,7 +264,7 @@ def test_fallo_upstream_con_demo_fallback_true(client, monkeypatch):
     data = response.json()
     assert data["origen_datos"] == "demo"
     assert response.headers.get("X-Modo-Datos") == "demo"
-    assert any("DEMO_FALLBACK" in a for a in data["advertencias"])
+    assert any("respaldo sintético" in a or "DEMO_FALLBACK" in a for a in data["advertencias"])
 
 
 def test_fallo_upstream_con_demo_fallback_false_devuelve_502(client, monkeypatch):
@@ -301,3 +301,150 @@ def test_fallo_upstream_con_demo_fallback_false_devuelve_502(client, monkeypatch
     data = response.json()
     assert data["codigo"] == "DATOS_NO_DISPONIBLES"
     assert data["requestId"] == "req-fallback-false"
+
+
+def test_historico_insuficiente_una_observacion_con_demo_fallback_true(client, monkeypatch):
+    monkeypatch.setenv("DEMO_MODE", "false")
+    monkeypatch.setenv("DEMO_FALLBACK", "true")
+    monkeypatch.setenv("INVENTARIO_BASE_URL", "http://mock-inv")
+    monkeypatch.setenv("REPORTES_BASE_URL", "http://mock-rep")
+    monkeypatch.setenv("TELEMETRIA_BASE_URL", "http://mock-tel")
+
+    def mock_handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "/plantas" in url:
+            return httpx.Response(200, json={"id": "PL-001", "capacidadInstaladaKw": 180.0})
+        # Reportes devuelve solo 1 observación (< 2)
+        if "/reportes" in url:
+            return httpx.Response(
+                200,
+                json={
+                    "datos": [
+                        {
+                            "plantaId": "PL-001",
+                            "periodoInicio": "2026-11-20T00:00:00Z",
+                            "energiaKwh": 50.0,
+                            "granularidad": "hora",
+                        }
+                    ],
+                    "total": 1,
+                },
+            )
+        # Telemetría devuelve solo 1 observación (< 2)
+        if "/telemetria" in url:
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "plantaId": "PL-001",
+                        "activoId": "PL-001-PS-01",
+                        "fechaHora": "2026-11-20T00:00:00Z",
+                        "metrica": "potencia",
+                        "valor": 50.0,
+                        "unidad": "kW",
+                    }
+                ],
+            )
+        return httpx.Response(404)
+
+    mock_client = httpx.Client(transport=httpx.MockTransport(mock_handler))
+    orig_init = DataInputService.__init__
+
+    def patched_init(self, config, http_client=None):
+        orig_init(self, config, http_client=mock_client)
+
+    monkeypatch.setattr(DataInputService, "__init__", patched_init)
+
+    response = client.post(
+        "/pronosticos/generar",
+        json={"planta_ids": ["PL-001"], "horizonte_periodos": 4, "frecuencia": "hora"},
+        headers={"X-Request-Id": "req-insuficiente-true"},
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert data["origen_datos"] == "demo"
+    assert response.headers.get("X-Modo-Datos") == "demo"
+    assert response.headers.get("X-Request-Id") == "req-insuficiente-true"
+    assert any("Histórico insuficiente" in a or "< 2" in a for a in data["advertencias"])
+    assert len(data["pronosticos"][0]["valores"]) == 4
+
+
+def test_historico_insuficiente_una_observacion_con_demo_fallback_false_devuelve_502(client, monkeypatch):
+    monkeypatch.setenv("DEMO_MODE", "false")
+    monkeypatch.setenv("DEMO_FALLBACK", "false")
+    monkeypatch.setenv("INVENTARIO_BASE_URL", "http://mock-inv")
+    monkeypatch.setenv("REPORTES_BASE_URL", "http://mock-rep")
+    monkeypatch.setenv("TELEMETRIA_BASE_URL", "http://mock-tel")
+
+    def mock_handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "/plantas" in url:
+            return httpx.Response(200, json={"id": "PL-001", "capacidadInstaladaKw": 180.0})
+        # Reportes devuelve solo 1 observación (< 2)
+        if "/reportes" in url:
+            return httpx.Response(
+                200,
+                json={
+                    "datos": [
+                        {
+                            "plantaId": "PL-001",
+                            "periodoInicio": "2026-11-20T00:00:00Z",
+                            "energiaKwh": 50.0,
+                            "granularidad": "hora",
+                        }
+                    ],
+                    "total": 1,
+                },
+            )
+        # Telemetría devuelve solo 1 observación (< 2)
+        if "/telemetria" in url:
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "plantaId": "PL-001",
+                        "activoId": "PL-001-PS-01",
+                        "fechaHora": "2026-11-20T00:00:00Z",
+                        "metrica": "potencia",
+                        "valor": 50.0,
+                        "unidad": "kW",
+                    }
+                ],
+            )
+        return httpx.Response(404)
+
+    mock_client = httpx.Client(transport=httpx.MockTransport(mock_handler))
+    orig_init = DataInputService.__init__
+
+    def patched_init(self, config, http_client=None):
+        orig_init(self, config, http_client=mock_client)
+
+    monkeypatch.setattr(DataInputService, "__init__", patched_init)
+
+    response = client.post(
+        "/pronosticos/generar",
+        json={"planta_ids": ["PL-001"], "horizonte_periodos": 4, "frecuencia": "hora"},
+        headers={"X-Request-Id": "req-insuficiente-false"},
+    )
+    assert response.status_code == 502
+    data = response.json()
+    assert data["codigo"] == "DATOS_NO_DISPONIBLES"
+    assert data["requestId"] == "req-insuficiente-false"
+    assert "< 2" in data["mensaje"] or "insuficiente" in data["mensaje"]
+
+
+def test_manejador_value_error_devuelve_422_json(client, monkeypatch):
+    # Simula un ValueError lanzado en algún punto
+    from app import store
+
+    def mock_obtener(planta_id):
+        raise ValueError("Error de prueba de valor")
+
+    monkeypatch.setattr(store, "obtener", mock_obtener)
+
+    response = client.get("/pronosticos/PL-001", headers={"X-Request-Id": "req-val-err"})
+    assert response.status_code == 422
+    assert response.headers.get("X-Request-Id") == "req-val-err"
+    data = response.json()
+    assert data["codigo"] == "SOLICITUD_INVALIDA"
+    assert data["requestId"] == "req-val-err"

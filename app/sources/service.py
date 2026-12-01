@@ -117,14 +117,15 @@ def _serie_demo(planta_id: str, frecuencia: str, capacidad_kw: float) -> SeriePl
         )
         for p in historico
     ]
+    aviso = (
+        f"Histórico insuficiente (< 2 observaciones) en Reportes/Telemetría "
+        f"para {planta_id}; se usó respaldo sintético calibrado."
+    )
     return SeriePlanta(
         planta_id=planta_id,
         puntos=puntos,
         origen="demo",
-        advertencias=[
-            f"Datos sintéticos (DEMO_FALLBACK) para {planta_id}: "
-            "Reportes y Telemetría no disponibles."
-        ],
+        advertencias=[aviso],
     )
 
 
@@ -306,7 +307,7 @@ class DataInputService:
         planta = self._obtener_planta(planta_id, request_id)
         capacidad_kw = planta.capacidad_instalada_kw or 0.0
 
-        # Paso 2: Reportes — fuente primaria
+        # Paso 2: Reportes — fuente primaria (requiere al menos 2 observaciones)
         granularidad = "hora" if frecuencia == "hora" else "dia"
         if self._rep is not None:
             try:
@@ -318,12 +319,13 @@ class DataInputService:
                     activo_id=None,
                     request_id=request_id,
                 )
-                if agregados:
+                if agregados and len(agregados) >= 2:
                     serie = _serie_desde_agregados(planta_id, agregados)
                     return serie, True, []
                 else:
                     logger.info(
-                        "Reportes devolvió lista vacía para planta_id=%s. Intentando Telemetría.",
+                        "Reportes devolvió observaciones insuficientes (%d) para planta_id=%s. Intentando Telemetría.",
+                        len(agregados) if agregados else 0,
                         planta_id,
                     )
             except DependenciaError as exc:
@@ -333,7 +335,7 @@ class DataInputService:
                     exc,
                 )
 
-        # Paso 3: Telemetría — fuente secundaria
+        # Paso 3: Telemetría — fuente secundaria (requiere al menos 2 observaciones agregadas)
         if self._tel is not None:
             try:
                 lecturas = self._tel.lecturas(
@@ -345,7 +347,13 @@ class DataInputService:
                 )
                 if lecturas:
                     serie = _serie_desde_lecturas(planta_id, lecturas, frecuencia)
-                    return serie, True, serie.advertencias
+                    if len(serie.puntos) >= 2:
+                        return serie, True, serie.advertencias
+                    logger.info(
+                        "Telemetría devolvió periodos agregados insuficientes (%d) para planta_id=%s.",
+                        len(serie.puntos),
+                        planta_id,
+                    )
                 else:
                     logger.info(
                         "Telemetría devolvió lista vacía para planta_id=%s.", planta_id
@@ -357,15 +365,17 @@ class DataInputService:
 
         # Paso 4: Resiliencia — DEMO_FALLBACK o error 502
         if cfg.demo_fallback:
-            logger.warning(
-                "DEMO_FALLBACK activado para planta_id=%s: Reportes y Telemetría sin datos.",
-                planta_id,
+            aviso = (
+                f"Histórico insuficiente (< 2 observaciones) en Reportes/Telemetría "
+                f"para {planta_id}; se usó respaldo sintético calibrado."
             )
+            logger.warning(aviso)
             serie = _serie_demo(planta_id, frecuencia, capacidad_kw)
-            return serie, False, serie.advertencias
+            serie.advertencias = [aviso]
+            return serie, False, [aviso]
 
         raise DatosNoDisponiblesError(
-            f"No hay datos disponibles para la planta {planta_id}. "
-            "Reportes y Telemetría no respondieron o devolvieron datos vacíos.",
-            [{"campo": "planta_id", "problema": f"Sin datos para {planta_id}"}],
+            f"Histórico insuficiente (< 2 observaciones) para la planta {planta_id}. "
+            "Reportes y Telemetría no devolvieron suficientes observaciones para el modelo de pronóstico.",
+            [{"campo": "planta_id", "problema": f"Observaciones insuficientes (< 2) para {planta_id}"}],
         )
