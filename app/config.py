@@ -12,8 +12,15 @@ import os
 from pathlib import Path
 
 
+_ENV_CARGADO = False
+
+
 def _cargar_env_local() -> None:
-    """Carga variables desde archivo .env local si no están ya en os.environ."""
+    """Carga variables desde archivo .env local una sola vez si no están en os.environ."""
+    global _ENV_CARGADO
+    if _ENV_CARGADO or os.getenv("PYTEST_CURRENT_TEST"):
+        return
+    _ENV_CARGADO = True
     rutas = [
         Path(".env"),
         Path(__file__).resolve().parent.parent / ".env",

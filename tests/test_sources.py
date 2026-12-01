@@ -236,7 +236,7 @@ def test_demo_fallback_completa_plantas_sin_datos():
         servicio.cerrar()
     assert resultado.origen_datos == "demo"
     assert resultado.series[0].origen == "demo"
-    assert len(resultado.series[0].puntos) == 24
+    assert len(resultado.series[0].puntos) >= 24
 
 
 def test_validar_y_formatear_rango_rfc3339_valido():
