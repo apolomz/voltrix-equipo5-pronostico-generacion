@@ -31,8 +31,7 @@ from .schemas import (
     SolicitudGeneracion,
 )
 from .services import generar_pronosticos
-from .sources import DataInputService
-from .sources.errors import ErrorDatos
+from .sources import DataInputService, ErrorDatos
 
 logging.basicConfig(
     level=os.getenv("LOG_LEVEL", "INFO").upper(),
@@ -71,7 +70,7 @@ class ServiceError(Exception):
 async def lifespan(app: FastAPI):
     store.inicializar()
     app.state.http_client = httpx.Client(
-        timeout=float(os.getenv("HTTP_TIMEOUT", "5")),
+        timeout=float(os.getenv("HTTP_TIMEOUT", os.getenv("HTTP_TIMEOUT_SECONDS", "10.0"))),
         limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
     )
     try:
@@ -130,7 +129,7 @@ def _detalles(detalles: list[dict] | None) -> list[DetalleError] | None:
         return None
     return [
         DetalleError(
-            campo=str(detalle.get("campo", "")),
+            campo=str(detalle.get("campo", "general")),
             problema=str(detalle.get("problema", "")),
         )
         for detalle in detalles
@@ -139,31 +138,37 @@ def _detalles(detalles: list[dict] | None) -> list[DetalleError] | None:
 
 @app.exception_handler(ServiceError)
 async def manejar_service_error(request: Request, exc: ServiceError) -> JSONResponse:
+    request_id = _request_id(request)
     cuerpo = ErrorResponse(
         codigo=exc.codigo,
         mensaje=exc.mensaje,
-        requestId=_request_id(request),
+        requestId=request_id,
         detalles=exc.detalles,
     )
+    headers = dict(exc.headers or {})
+    headers["X-Request-Id"] = request_id
     return JSONResponse(
         status_code=exc.status_code,
         content=cuerpo.model_dump(exclude_none=True),
-        headers=exc.headers,
+        headers=headers,
     )
 
 
 @app.exception_handler(ErrorDatos)
 async def manejar_error_datos(request: Request, exc: ErrorDatos) -> JSONResponse:
+    request_id = _request_id(request)
     cuerpo = ErrorResponse(
         codigo=exc.codigo,
         mensaje=exc.mensaje,
-        requestId=_request_id(request),
+        requestId=request_id,
         detalles=_detalles(exc.detalles),
     )
+    headers = dict(exc.headers or {})
+    headers["X-Request-Id"] = request_id
     return JSONResponse(
         status_code=exc.status_code,
         content=cuerpo.model_dump(exclude_none=True),
-        headers=exc.headers,
+        headers=headers,
     )
 
 
@@ -186,18 +191,41 @@ async def manejar_validacion_error(request: Request, exc: RequestValidationError
     return JSONResponse(
         status_code=400,
         content=cuerpo.model_dump(exclude_none=True),
+        headers={"X-Request-Id": request_id},
+    )
+
+
+@app.exception_handler(ValueError)
+async def manejar_value_error(request: Request, exc: ValueError) -> JSONResponse:
+    request_id = _request_id(request)
+    cuerpo = ErrorResponse(
+        codigo="SOLICITUD_INVALIDA",
+        mensaje=str(exc),
+        requestId=request_id,
+        detalles=[DetalleError(campo="datos", problema=str(exc))],
+    )
+    return JSONResponse(
+        status_code=422,
+        content=cuerpo.model_dump(exclude_none=True),
+        headers={"X-Request-Id": request_id},
     )
 
 
 @app.exception_handler(Exception)
-async def manejar_error_no_controlado(request: Request, exc: Exception) -> JSONResponse:
-    logger.exception("request_id=%s error_no_controlado=%s", _request_id(request), exc)
+async def manejar_error_inesperado(request: Request, exc: Exception) -> JSONResponse:
+    request_id = _request_id(request)
+    logger.exception("Error no controlado procesando request_id=%s: %s", request_id, exc)
     cuerpo = ErrorResponse(
         codigo="ERROR_INTERNO",
-        mensaje="Ocurrió un error interno al procesar la solicitud.",
-        requestId=_request_id(request),
+        mensaje="Ocurrió un error interno no controlado en el servidor.",
+        requestId=request_id,
+        detalles=[DetalleError(campo="servidor", problema=str(exc))],
     )
-    return JSONResponse(status_code=500, content=cuerpo.model_dump(exclude_none=True))
+    return JSONResponse(
+        status_code=500,
+        content=cuerpo.model_dump(exclude_none=True),
+        headers={"X-Request-Id": request_id},
+    )
 
 
 @app.get(
@@ -208,13 +236,22 @@ async def manejar_error_no_controlado(request: Request, exc: Exception) -> JSONR
 )
 def health():
     tiempo_activo = int(time.monotonic() - INICIO_SERVICIO)
+    config = Config.desde_entorno()
     db_ok = store.esta_disponible()
+    dependencias = {
+        "inventario": "configurado" if config.inventario_url else "no_configurado",
+        "reportes": "configurado" if config.reportes_url else "no_configurado",
+        "telemetria": "configurado" if config.telemetria_url else "no_configurado",
+    }
 
     respuesta = RespuestaSalud(
         estado="disponible" if db_ok else "no_disponible",
         baseDatos="ok" if db_ok else "error",
         version="1.0.0",
         tiempoActivoSeg=tiempo_activo,
+        modoDemo=config.demo_mode,
+        demoFallback=config.demo_fallback,
+        dependencias=dependencias,
     )
 
     if not db_ok:
@@ -235,6 +272,65 @@ def obtener_contrato_yaml() -> Response:
     return Response(content=contenido, media_type="application/yaml")
 
 
+def _sondear_fuentes(config: Config, http_client: httpx.Client | None, request_id: str) -> list[EstadoFuente]:
+    especificaciones = [
+        ("equipo-1", "Inventario de Activos", config.inventario_url),
+        ("equipo-2", "Telemetría de Plantas", config.telemetria_url),
+        ("equipo-4", "Reportes de Generación", config.reportes_url),
+    ]
+    if config.demo_mode:
+        return [
+            EstadoFuente(equipo=eq, servicio=srv, url=url, estado="no_aplica")
+            for eq, srv, url in especificaciones
+        ]
+
+    fuentes: list[EstadoFuente] = []
+    cliente = http_client or httpx.Client(timeout=config.http_timeout)
+    propio = http_client is None
+    try:
+        for eq, srv, url in especificaciones:
+            if not url:
+                fuentes.append(EstadoFuente(equipo=eq, servicio=srv, url=None, estado="no_configurado"))
+                continue
+            inicio = time.perf_counter()
+            try:
+                resp = cliente.get(
+                    f"{url.rstrip('/')}/health",
+                    headers={
+                        "X-Equipo-Consumidor": config.equipo_consumidor,
+                        "X-Request-Id": request_id,
+                    },
+                )
+                latencia = max(0, round((time.perf_counter() - inicio) * 1000))
+                estado = "ok" if resp.status_code < 500 else "error"
+                fuentes.append(
+                    EstadoFuente(
+                        equipo=eq,
+                        servicio=srv,
+                        url=url,
+                        estado=estado,
+                        latenciaMs=latencia,
+                        detalle=f"HTTP {resp.status_code}" if estado == "error" else None,
+                    )
+                )
+            except Exception as exc:
+                latencia = max(0, round((time.perf_counter() - inicio) * 1000))
+                fuentes.append(
+                    EstadoFuente(
+                        equipo=eq,
+                        servicio=srv,
+                        url=url,
+                        estado="error",
+                        latenciaMs=latencia,
+                        detalle=str(exc),
+                    )
+                )
+    finally:
+        if propio:
+            cliente.close()
+    return fuentes
+
+
 @app.get(
     "/dependencias/estado",
     response_model=RespuestaDependencias,
@@ -243,17 +339,12 @@ def obtener_contrato_yaml() -> Response:
 )
 def estado_dependencias(request: Request) -> RespuestaDependencias:
     config = Config.desde_entorno()
-    servicio = DataInputService(
-        config, http_client=getattr(request.app.state, "http_client", None)
-    )
-    try:
-        fuentes = servicio.estado_dependencias(request_id=_request_id(request))
-    finally:
-        servicio.cerrar()
+    http_client = getattr(request.app.state, "http_client", None)
+    fuentes = _sondear_fuentes(config, http_client, _request_id(request))
 
     return RespuestaDependencias(
         modoDatos="demo" if config.demo_mode else "real",
-        fuentes=[EstadoFuente.model_validate(fuente) for fuente in fuentes],
+        fuentes=fuentes,
     )
 
 
@@ -317,7 +408,9 @@ def generar_pronosticos_endpoint(
                 mensaje=str(exc),
             ) from exc
 
-        response.headers["X-Modo-Datos"] = respuesta.origen_datos.value
+        response.headers["X-Modo-Datos"] = (
+            "demo" if respuesta.origen_datos.value == "demo" else "real"
+        )
         response.headers["X-Backend-Paralelismo"] = respuesta.backend_paralelismo
         response.headers["X-Workers"] = str(respuesta.metricas.workers)
         return respuesta

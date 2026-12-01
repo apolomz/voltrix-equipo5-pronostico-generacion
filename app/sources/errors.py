@@ -40,14 +40,18 @@ class DependenciaError(ErrorDatos):
         mensaje: str,
         status_code: int | None = None,
         detalle: str | None = None,
+        upstream_request_id: str | None = None,
     ) -> None:
         self.equipo = equipo
         self.servicio = servicio
         self.operacion = operacion
         self.status_code_upstream = status_code
+        self.upstream_request_id = upstream_request_id
         detalle_final = detalle or mensaje
         if status_code is not None:
             detalle_final = f"{detalle_final} (HTTP {status_code})"
+        if upstream_request_id:
+            detalle_final = f"{detalle_final} [req_id: {upstream_request_id}]"
         super().__init__(
             502,
             "DEPENDENCIA_FALLIDA",

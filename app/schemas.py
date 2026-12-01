@@ -119,6 +119,7 @@ class RespuestaGeneracion(BaseModel):
     pronosticos: list[PronosticoPlanta]
     metricas: MetricasProcesamiento
     advertencia: str | None = None
+    advertencias: list[str] = []
 
 
 class RespuestaSalud(BaseModel):
@@ -126,6 +127,9 @@ class RespuestaSalud(BaseModel):
     baseDatos: Literal["ok", "error"] = "ok"
     version: str = "1.0.0"
     tiempoActivoSeg: int = Field(ge=0)
+    modoDemo: bool = True
+    demoFallback: bool = False
+    dependencias: dict[str, str] | None = None
 
 
 class EstadoFuente(BaseModel):

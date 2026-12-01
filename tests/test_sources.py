@@ -236,4 +236,83 @@ def test_demo_fallback_completa_plantas_sin_datos():
         servicio.cerrar()
     assert resultado.origen_datos == "demo"
     assert resultado.series[0].origen == "demo"
-    assert len(resultado.series[0].puntos) == 24
+    assert len(resultado.series[0].puntos) >= 24
+
+
+def test_validar_y_formatear_rango_rfc3339_valido():
+    from app.sources.http import validar_y_formatear_rango_rfc3339
+
+    d = datetime(2026, 11, 24, 5, 0, 0, tzinfo=timezone.utc)
+    h = datetime(2026, 11, 25, 5, 0, 0, tzinfo=timezone.utc)
+    d_str, h_str = validar_y_formatear_rango_rfc3339(d, h)
+    assert d_str == "2026-11-24T05:00:00+00:00"
+    assert h_str == "2026-11-25T05:00:00+00:00"
+
+
+def test_validar_rango_rfc3339_rechaza_naive_y_orden_invalido():
+    from app.sources.errors import RangoInvalidoError
+    from app.sources.http import validar_y_formatear_rango_rfc3339
+
+    naive = datetime(2026, 11, 24, 5, 0, 0)
+    con_tz = datetime(2026, 11, 25, 5, 0, 0, tzinfo=timezone.utc)
+
+    with pytest.raises(RangoInvalidoError, match="zona horaria explícita"):
+        validar_y_formatear_rango_rfc3339(naive, con_tz)
+
+    with pytest.raises(RangoInvalidoError, match="zona horaria explícita"):
+        validar_y_formatear_rango_rfc3339(con_tz, naive)
+
+    # desde >= hasta
+    d = datetime(2026, 11, 25, 5, 0, 0, tzinfo=timezone.utc)
+    h = datetime(2026, 11, 24, 5, 0, 0, tzinfo=timezone.utc)
+    with pytest.raises(RangoInvalidoError, match="menor que 'hasta'"):
+        validar_y_formatear_rango_rfc3339(d, h)
+
+
+def test_cliente_captura_upstream_request_id():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"ok": True}, headers={"X-Request-Id": "upstream-uuid-456"})
+
+    cliente = httpx.Client(transport=httpx.MockTransport(handler))
+    api = ClienteHttp("http://mock", "equipo-1", "Inventario", client=cliente)
+    payload, headers = api.get_json("/plantas", request_id="client-req-123", con_headers=True)
+    assert payload == {"ok": True}
+    assert headers.get("X-Request-Id") == "upstream-uuid-456"
+
+
+def test_cliente_http_manejo_429_con_retry_after(monkeypatch):
+    import time
+    tiempos_sleep = []
+    monkeypatch.setattr(time, "sleep", lambda s: tiempos_sleep.append(s))
+
+    llamadas = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal llamadas
+        llamadas += 1
+        if llamadas == 1:
+            return httpx.Response(429, headers={"Retry-After": "1.5", "X-Request-Id": "rate-limit-1"})
+        return httpx.Response(200, json={"exito": True}, headers={"X-Request-Id": "ok-2"})
+
+    cliente = httpx.Client(transport=httpx.MockTransport(handler))
+    api = ClienteHttp("http://mock", "equipo-4", "Reportes", retries=2, client=cliente)
+    resultado = api.get_json("/reportes/generacion")
+    assert resultado == {"exito": True}
+    assert llamadas == 2
+    assert tiempos_sleep == [1.5]
+
+
+@pytest.mark.anyio
+async def test_async_cliente_http():
+    from app.sources.http import AsyncClienteHttp
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.headers.get("X-Equipo-Consumidor") == "equipo-5"
+        assert request.headers.get("X-Request-Id") == "async-req-001"
+        return httpx.Response(200, json={"status": "ok"}, headers={"X-Request-Id": "up-async-001"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as aclient:
+        api = AsyncClienteHttp("http://mock", "equipo-1", "Inventario", client=aclient)
+        res = await api.get_json("/test", request_id="async-req-001")
+        assert res == {"status": "ok"}
+

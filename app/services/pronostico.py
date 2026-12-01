@@ -21,6 +21,7 @@ from ..schemas import (
     SolicitudGeneracion,
 )
 from ..sources import DataInputService
+from ..sources.errors import RangoInvalidoError
 from .. import store
 
 logger = logging.getLogger("voltrix.equipo5.pronostico")
@@ -36,6 +37,17 @@ def generar_pronosticos(
     config: Config,
     http_client: httpx.Client | None,
 ) -> RespuestaGeneracion:
+    if solicitud.desde is not None and solicitud.hasta is not None:
+        desde_utc = solicitud.desde.astimezone(timezone.utc)
+        hasta_utc = solicitud.hasta.astimezone(timezone.utc)
+        if (hasta_utc - desde_utc).days > config.max_rango_dias:
+            raise RangoInvalidoError(
+                f"El rango máximo permitido es de {config.max_rango_dias} días."
+            )
+        paso_min = timedelta(hours=1) if solicitud.frecuencia == Frecuencia.HORA else timedelta(days=1)
+        if (hasta_utc - desde_utc) < paso_min * 2:
+            raise RangoInvalidoError("El rango debe cubrir al menos 2 periodos.")
+
     servicio = DataInputService(config, http_client=http_client)
     try:
         inicio_datos = time.perf_counter()
@@ -141,6 +153,7 @@ def generar_pronosticos(
             duracionMs=duracion_ms,
         ),
         advertencia="; ".join(advertencias) if advertencias else None,
+        advertencias=advertencias,
     )
 
 
