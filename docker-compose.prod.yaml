@@ -1,0 +1,3 @@
+services:
+  api:
+    image: ${API_IMAGE:-ghcr.io/apolomz/voltrix-equipo5-pronostico-generacion:latest}
