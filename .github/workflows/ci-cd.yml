@@ -1,0 +1,215 @@
+name: CI/CD - Voltrix Equipo 5
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: "Desplegar en EC2 después de pasar CI"
+        type: boolean
+        required: true
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: CI (Tests, Compose y Smoke Docker)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Instalar dependencias
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Ejecutar pruebas unitarias y de contrato
+        run: pytest -q
+
+      - name: Validar script de despliegue y Docker Compose
+        run: |
+          bash -n scripts/deploy_ec2.sh
+          trap 'rm -f .env' EXIT
+          cp .env.example .env
+          printf '\nPOSTGRES_PASSWORD=ci-dummy-password\n' >> .env
+          docker compose -f docker-compose.yaml -f docker-compose.prod.yaml config >/dev/null
+
+      - name: Construir imagen Docker y ejecutar smoke test
+        run: |
+          docker build -t voltrix-equipo5-ci:test .
+          docker run -d --name voltrix-ci-smoke -p 18000:8000 \
+            -e DEMO_MODE=true \
+            -e MAX_WORKERS=2 \
+            voltrix-equipo5-ci:test
+
+          ready=0
+          for i in $(seq 1 15); do
+            if curl -fsS --max-time 3 http://127.0.0.1:18000/health >/dev/null; then
+              ready=1
+              break
+            fi
+            sleep 2
+          done
+
+          if [[ "$ready" -ne 1 ]]; then
+            echo "ERROR: El contenedor de smoke test no respondió en /health." >&2
+            docker logs voltrix-ci-smoke || true
+            exit 1
+          fi
+
+          python scripts/smoke_demo.py --base-url http://127.0.0.1:18000
+
+      - name: Limpiar contenedor de smoke test
+        if: always()
+        run: docker rm -f voltrix-ci-smoke || true
+
+  build-and-push:
+    name: Build y Push a GHCR
+    needs: ci
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_dispatch' && inputs.deploy == true)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image_tag: ${{ steps.meta.outputs.image_tag }}
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Iniciar sesión en GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Calcular etiquetas de imagen
+        id: meta
+        run: |
+          IMAGE_NAME="ghcr.io/${GITHUB_REPOSITORY,,}"
+          SHORT_SHA="${GITHUB_SHA::7}"
+          IMAGE_TAG="${IMAGE_NAME}:sha-${SHORT_SHA}"
+          echo "image_name=${IMAGE_NAME}" >> "$GITHUB_OUTPUT"
+          echo "image_tag=${IMAGE_TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Construir y publicar imagen en GHCR
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ steps.meta.outputs.image_tag }}
+            ${{ steps.meta.outputs.image_name }}:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    name: Desplegar en EC2
+    needs: build-and-push
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_dispatch' && inputs.deploy == true)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    concurrency:
+      group: deploy-ec2-production
+      cancel-in-progress: false
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      - name: Validar secrets requeridos para EC2
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
+          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+          EC2_APP_DIR: ${{ secrets.EC2_APP_DIR }}
+        run: |
+          missing=()
+          [[ -z "${EC2_HOST}" ]] && missing+=("EC2_HOST")
+          [[ -z "${EC2_USER}" ]] && missing+=("EC2_USER")
+          [[ -z "${EC2_SSH_KEY}" ]] && missing+=("EC2_SSH_KEY")
+          [[ -z "${EC2_APP_DIR}" ]] && missing+=("EC2_APP_DIR")
+
+          if [[ ${#missing[@]} -gt 0 ]]; then
+            echo "ERROR: Faltan los siguientes Secrets en GitHub (Settings -> Secrets and variables -> Actions):" >&2
+            for secret in "${missing[@]}"; do
+              echo "  - $secret" >&2
+            done
+            echo "Consulta docs/CICD.md para ver qué valor colocar en cada Secret." >&2
+            exit 1
+          fi
+
+      - name: Desplegar en EC2 vía SSH
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
+          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+          EC2_APP_DIR: ${{ secrets.EC2_APP_DIR }}
+          EC2_SSH_PORT: ${{ vars.EC2_SSH_PORT }}
+          IMAGE_TAG: ${{ needs.build-and-push.outputs.image_tag }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_ACTOR: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          EC2_SSH_PORT="${EC2_SSH_PORT:-22}"
+          KEY_FILE="$RUNNER_TEMP/ec2_key.pem"
+          trap 'rm -f "$KEY_FILE"' EXIT
+
+          printf '%s\n' "$EC2_SSH_KEY" > "$KEY_FILE"
+          chmod 600 "$KEY_FILE"
+
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          ssh-keyscan -p "$EC2_SSH_PORT" -H "$EC2_HOST" > ~/.ssh/known_hosts
+          if [[ ! -s ~/.ssh/known_hosts ]]; then
+            echo "ERROR: No se pudo obtener la clave SSH de ${EC2_HOST}:${EC2_SSH_PORT}. Verifica Security Group e IP." >&2
+            exit 1
+          fi
+
+          ssh -i "$KEY_FILE" -p "$EC2_SSH_PORT" -o StrictHostKeyChecking=yes "${EC2_USER}@${EC2_HOST}" \
+            "mkdir -p '${EC2_APP_DIR}/scripts'"
+
+          scp -i "$KEY_FILE" -P "$EC2_SSH_PORT" -o StrictHostKeyChecking=yes \
+            docker-compose.yaml docker-compose.prod.yaml \
+            "${EC2_USER}@${EC2_HOST}:${EC2_APP_DIR}/"
+
+          scp -i "$KEY_FILE" -P "$EC2_SSH_PORT" -o StrictHostKeyChecking=yes \
+            scripts/deploy_ec2.sh \
+            "${EC2_USER}@${EC2_HOST}:${EC2_APP_DIR}/scripts/deploy_ec2.sh"
+
+          printf '%s\n' "$GITHUB_TOKEN" | ssh -i "$KEY_FILE" -p "$EC2_SSH_PORT" -o StrictHostKeyChecking=yes \
+            "${EC2_USER}@${EC2_HOST}" \
+            "chmod +x '${EC2_APP_DIR}/scripts/deploy_ec2.sh' && APP_DIR='${EC2_APP_DIR}' API_IMAGE='${IMAGE_TAG}' GHCR_USER='${GITHUB_ACTOR}' bash '${EC2_APP_DIR}/scripts/deploy_ec2.sh'"
+
+      - name: Verificar healthcheck público desde GitHub Actions
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_API_PORT: ${{ vars.EC2_API_PORT }}
+        run: |
+          PORT="${EC2_API_PORT:-8000}"
+          echo "==> Comprobando http://${EC2_HOST}:${PORT}/health"
+          curl -fsS --retry 3 --retry-delay 3 --max-time 10 "http://${EC2_HOST}:${PORT}/health"
+          echo ""

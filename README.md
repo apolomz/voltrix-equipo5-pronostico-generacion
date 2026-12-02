@@ -178,6 +178,8 @@ El despliegue EC2 y Floci EKS lo mantiene otro integrante del equipo. Este
 repositorio deja el `docker-compose.yaml` con límites de memoria para la
 instancia de 1 GiB, healthcheck y variables para el modo demo o real.
 
+- Despliegue continuo (GitHub Actions + GHCR + SSH a EC2): ver [`docs/CICD.md`](docs/CICD.md).
+
 ## Nota sobre los contratos externos
 
 El contrato del Equipo 1 solo estaba disponible como PDF resumen, sin esquemas
