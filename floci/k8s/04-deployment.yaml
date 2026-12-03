@@ -1,6 +1,7 @@
 # API de Pronóstico de Generación con 2 réplicas.
-# La imagen se construye con el Dockerfile del repo y se carga en el nodo
-# k3s de Floci (ver floci/README.md), por eso imagePullPolicy: IfNotPresent.
+# La imagen se construye con el Dockerfile del repo y desplegar-api.ps1/.sh
+# la importa directamente en el nodo k3s de Floci. Por eso
+# imagePullPolicy: Never (se usa la imagen importada, sin registro externo).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -29,7 +30,7 @@ spec:
       containers:
         - name: api
           image: voltrix-equipo5-pronostico:1.0.0
-          imagePullPolicy: IfNotPresent
+          imagePullPolicy: Never
           ports:
             - name: http
               containerPort: 8000
