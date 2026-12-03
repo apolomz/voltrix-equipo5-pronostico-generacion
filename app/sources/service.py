@@ -167,10 +167,11 @@ class DataInputService:
             self._inv = InventarioClient(
                 ClienteHttp(
                     cfg.inventario_url,
-                    cfg.equipo_consumidor,
-                    "Inventario",
+                    "equipo-1",
+                    "Inventario de Activos",
                     retries=retries,
                     client=self._http_client,
+                    equipo_consumidor=cfg.equipo_consumidor,
                 )
             )
 
@@ -178,10 +179,11 @@ class DataInputService:
             self._rep = ReportesClient(
                 ClienteHttp(
                     cfg.reportes_url,
-                    cfg.equipo_consumidor,
-                    "Reportes",
+                    "equipo-4",
+                    "Reportes de Generación",
                     retries=retries,
                     client=self._http_client,
+                    equipo_consumidor=cfg.equipo_consumidor,
                 )
             )
 
@@ -189,10 +191,11 @@ class DataInputService:
             self._tel = TelemetriaClient(
                 ClienteHttp(
                     cfg.telemetria_url,
-                    cfg.equipo_consumidor,
-                    "Telemetría",
+                    "equipo-2",
+                    "Telemetría de Plantas",
                     retries=retries,
                     client=self._http_client,
+                    equipo_consumidor=cfg.equipo_consumidor,
                 ),
                 max_paginas=cfg.max_paginas,
             )
