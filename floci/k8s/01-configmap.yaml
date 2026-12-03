@@ -1,6 +1,10 @@
-# Configuración no sensible del servicio. Las URLs de los equipos 1, 2 y 4
-# se inyectan aquí (no en el código). Actualizarlas con las de la hoja de
-# coordinación cuando DEMO_MODE pase a "false".
+# Configuración no sensible del servicio: las mismas variables del
+# docker-compose.yaml del repo. Las credenciales van en 02-secret.yaml.
+#
+# DEMO_MODE="true": en Floci la API usa datos simulados deterministas. El
+# consumo real entre equipos se hace contra los despliegues EC2
+# (Componente B). Para consumir desde aquí, poner las URLs base de la hoja
+# de coordinación y DEMO_MODE="false".
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -9,25 +13,35 @@ metadata:
   labels:
     app: pronostico-api
 data:
+  # Modo de datos
   DEMO_MODE: "true"
   DEMO_PLANTAS: "80"
   DEMO_DIAS: "30"
-  DEMO_FALLBACK: "false"
+  DEMO_FALLBACK: "true"
+  EQUIPO_CONSUMIDOR: "equipo-5"
+
+  # Paralelismo y control de carga
   MAX_WORKERS: "2"
   PARALLEL_BACKEND: "thread"
   MAX_CONCURRENT_REQUESTS: "1"
+
+  # Servicios que consumimos (equipos 1, 2 y 4)
   INVENTARIO_URL: ""
   TELEMETRIA_URL: ""
   REPORTES_URL: ""
-  HTTP_TIMEOUT: "5"
+  HTTP_TIMEOUT: "10.0"
   HTTP_RETRIES: "2"
   FETCH_WORKERS: "8"
   MAX_RANGO_DIAS: "31"
   MAX_PAGINAS: "50"
   VALIDAR_ACTIVOS: "true"
   REPORTES_GENERAR_SI_VACIO: "false"
+
+  # Operación
   LOG_LEVEL: "INFO"
   TZ: "UTC"
+
+  # Base de datos (el host es el Service de PostgreSQL)
   PGHOST: "voltrix-db"
   PGPORT: "5432"
   PGDATABASE: "voltrix"

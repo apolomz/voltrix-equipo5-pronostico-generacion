@@ -8,6 +8,7 @@ para que un tercero lo reproduzca sin pasos manuales.
 floci/
 ├── docker-compose.yml        # Emulador AWS local (puerto 4566)
 ├── crear-cluster.ps1 / .sh   # IaC: IAM + clúster EKS + kubeconfig
+├── desplegar-api.ps1 / .sh   # Imagen al nodo k3s + manifiestos + 2 réplicas
 ├── eliminar-cluster.ps1 / .sh
 ├── iam/
 │   ├── eks-cluster-trust-policy.json  # Rol del clúster (lo asume eks.amazonaws.com)
@@ -53,28 +54,48 @@ aws --endpoint-url http://localhost:4566 --region us-east-1 eks describe-cluster
 kubectl --context voltrix-equipo5 get nodes -o wide
 ```
 
-## 2. Desplegar el servicio (Avance 2)
+## 2. Desplegar la API con 2 réplicas (Avance 2)
 
-Construir la imagen y cargarla en el nodo k3s del clúster (el nombre del
-contenedor se confirma con `docker ps`):
+Con el clúster creado, un solo script construye la imagen de la API, la
+importa en el registro de imágenes (containerd) del nodo k3s, aplica los manifiestos y
+espera a que todo quede en `Running`.
 
-```bash
-docker build -t voltrix-equipo5-pronostico:1.0.0 .
-docker save -o pronostico.tar voltrix-equipo5-pronostico:1.0.0
-docker cp pronostico.tar floci-aws-eks-voltrix-equipo5:/tmp/pronostico.tar
-docker exec floci-aws-eks-voltrix-equipo5 k3s ctr images import /tmp/pronostico.tar
+Windows:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File floci/desplegar-api.ps1
 ```
 
-Aplicar los manifiestos y verificar las 2 réplicas:
+Linux/macOS:
 
 ```bash
-kubectl --context voltrix-equipo5 apply -f floci/k8s/
-kubectl --context voltrix-equipo5 -n voltrix-equipo5 get pods,svc
+bash floci/desplegar-api.sh
+```
+
+Evidencia:
+
+```bash
+kubectl --context voltrix-equipo5 -n voltrix-equipo5 get pods,svc -o wide
 kubectl --context voltrix-equipo5 -n voltrix-equipo5 port-forward svc/pronostico-api 8080:8000
-# En otra terminal: curl http://localhost:8080/health
+# En otra terminal o en el navegador: http://localhost:8080/health y http://localhost:8080/docs
 ```
+
+Autorrecuperación: al borrar una réplica, Kubernetes crea otra para mantener 2.
+
+```bash
+kubectl --context voltrix-equipo5 -n voltrix-equipo5 delete pod -l app=pronostico-api --wait=false
+kubectl --context voltrix-equipo5 -n voltrix-equipo5 get pods -w
+```
+
+Las variables del ConfigMap y el Secret son las mismas del
+`docker-compose.yaml`. En Floci la API corre con `DEMO_MODE="true"`; el
+consumo real entre equipos se hace contra los despliegues EC2.
 
 ## 3. Eliminar
+
+Solo el despliegue: `kubectl --context voltrix-equipo5 delete namespace voltrix-equipo5`
+
+Todo el clúster:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File floci/eliminar-cluster.ps1
