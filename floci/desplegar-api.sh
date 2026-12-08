@@ -23,7 +23,7 @@ kubectl --context "$CTX" get nodes >/dev/null 2>&1 \
   || { echo "No hay conexión con el clúster. Corre primero: floci/crear-cluster.sh"; exit 1; }
 
 paso "Construyendo la imagen $IMAGE"
-docker build --provenance=false -t "$IMAGE" "$REPO"
+docker build --platform linux/amd64 --provenance=false -t "$IMAGE" "$REPO"
 
 paso "Buscando el contenedor del nodo k3s"
 CANDIDATOS=$(docker ps --format '{{.Names}}|{{.Image}}' | grep -Ei 'k3s|eks' \

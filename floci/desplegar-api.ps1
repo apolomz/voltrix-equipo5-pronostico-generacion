@@ -1,4 +1,4 @@
-﻿<#
+<#
   Voltrix Energy - Equipo 5 (Pronóstico de Generación)
   Componente A: despliega la API en el clúster EKS emulado de Floci.
 
@@ -38,7 +38,7 @@ if ($LASTEXITCODE -ne 0) {
 
 # --- 2. Imagen de la API --------------------------------------------------
 Paso "Construyendo la imagen $Image"
-docker build --provenance=false -t $Image $Repo
+docker build --platform linux/amd64 --provenance=false -t $Image $Repo
 Assert-Ok "Falló la construcción de la imagen"
 
 # --- 3. Importar la imagen en el nodo k3s -----------------------------------
