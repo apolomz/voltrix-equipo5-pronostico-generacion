@@ -1,10 +1,10 @@
-#!/usr/bin/env bash
-# Voltrix Energy - Equipo 5 (Pronóstico de Generación)
-# Componente A: despliega la API en el clúster EKS emulado de Floci.
-# Versión Linux/macOS de desplegar-api.ps1 (mismos pasos).
+﻿#!/usr/bin/env bash
+# Voltrix Energy - Equipo 5 (PronÃ³stico de GeneraciÃ³n)
+# Componente A: despliega la API en el clÃºster EKS emulado de Floci.
+# VersiÃ³n Linux/macOS de desplegar-api.ps1 (mismos pasos).
 #
 # Requisito: haber corrido antes floci/crear-cluster.sh.
-# Uso (desde la raíz del repo):  bash floci/desplegar-api.sh
+# Uso (desde la raÃ­z del repo):  bash floci/desplegar-api.sh
 set -euo pipefail
 cd "$(dirname "$0")"
 REPO="$(cd .. && pwd)"
@@ -18,9 +18,9 @@ TAR_NODO="/tmp/voltrix-pronostico.tar"
 paso() { printf '\n==> %s\n' "$1"; }
 unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY || true
 
-paso "Verificando el clúster $CTX"
+paso "Verificando el clÃºster $CTX"
 kubectl --context "$CTX" get nodes >/dev/null 2>&1 \
-  || { echo "No hay conexión con el clúster. Corre primero: floci/crear-cluster.sh"; exit 1; }
+  || { echo "No hay conexiÃ³n con el clÃºster. Corre primero: floci/crear-cluster.sh"; exit 1; }
 
 paso "Construyendo la imagen $IMAGE"
 docker build --platform linux/amd64 --provenance=false -t "$IMAGE" "$REPO"
@@ -30,11 +30,11 @@ CANDIDATOS=$(docker ps --format '{{.Names}}|{{.Image}}' | grep -Ei 'k3s|eks' \
   | cut -d'|' -f1 | grep -v '^voltrix-floci$' || true)
 NODO=$(echo "$CANDIDATOS" | grep "$CTX" | head -n1 || true)
 [ -z "$NODO" ] && NODO=$(echo "$CANDIDATOS" | head -n1)
-[ -z "$NODO" ] && { echo "No se encontró el contenedor k3s. Revisa con: docker ps"; exit 1; }
+[ -z "$NODO" ] && { echo "No se encontrÃ³ el contenedor k3s. Revisa con: docker ps"; exit 1; }
 echo "Nodo k3s: $NODO"
 
 paso "Importando la imagen en el registro del nodo k3s"
-docker save --platform linux/amd64 -o "$TAR_LOCAL" "$IMAGE"
+docker save -o "$TAR_LOCAL" "$IMAGE"
 docker cp "$TAR_LOCAL" "$NODO:$TAR_NODO"
 # La imagen de k3s de Floci no trae "k3s ctr"; se usa ctr directo.
 docker exec "$NODO" ctr -a /run/k3s/containerd/containerd.sock -n k8s.io images import "$TAR_NODO"
@@ -53,16 +53,16 @@ fi
 paso "Esperando PostgreSQL"
 kubectl --context "$CTX" -n "$NS" rollout status deployment/voltrix-db --timeout=180s
 
-paso "Esperando las 2 réplicas de la API"
+paso "Esperando las 2 rÃ©plicas de la API"
 kubectl --context "$CTX" -n "$NS" rollout status deployment/pronostico-api --timeout=300s
 
 paso "Pods y Services (kubectl get pods,svc)"
 kubectl --context "$CTX" -n "$NS" get pods,svc -o wide
 
-paso "Prueba de /health a través del Service pronostico-api"
+paso "Prueba de /health a travÃ©s del Service pronostico-api"
 kubectl --context "$CTX" -n "$NS" exec deploy/pronostico-api -- python -c \
   "import urllib.request; print(urllib.request.urlopen('http://pronostico-api:8000/health', timeout=5).read().decode())"
 
 echo
-echo "API desplegada en Floci EKS con 2 réplicas."
+echo "API desplegada en Floci EKS con 2 rÃ©plicas."
 echo "Para probarla: kubectl --context $CTX -n $NS port-forward svc/pronostico-api 8080:8000"
