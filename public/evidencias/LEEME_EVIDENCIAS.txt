@@ -2,10 +2,6 @@
 CARPETA DE EVIDENCIAS PARA LA PRESENTACIÓN — VOLTRIX ENERGY (EQUIPO 5)
 ================================================================================
 
-Pega aquí tus capturas de pantalla en formato PNG con EXACTAMENTE los siguientes
-nombres de archivo para que la presentación las cargue y permita ampliarlas en
-el visor Lightbox durante la sustentación:
-
 1. evidencia-consumo-proveedores.png
    -> Logs de Inventario (Equipo 1), Telemetría (Equipo 2) y Reportes (Equipo 4)
       recibiendo peticiones de `X-Equipo-Consumidor: equipo-5`.
@@ -23,7 +19,4 @@ el visor Lightbox durante la sustentación:
       `kubectl --context voltrix-equipo5 get pods,svc,deploy -n voltrix-equipo5`
       con los 3 pods (2 réplicas de la API + 1 PostgreSQL) en estado `1/1 Running`.
 
-Nota: Si alguno de estos PNG aún no existe en esta carpeta, la presentación
-mostrará automáticamente un recuadro con vista previa simulada y el nombre
-esperado del archivo, sin errores ni íconos de imagen rota.
 ================================================================================
