@@ -1,15 +1,15 @@
-<#
-  Voltrix Energy - Equipo 5 (Pronóstico de Generación)
-  Componente A: despliega la API en el clúster EKS emulado de Floci.
+﻿<#
+  Voltrix Energy - Equipo 5 (PronÃ³stico de GeneraciÃ³n)
+  Componente A: despliega la API en el clÃºster EKS emulado de Floci.
 
   1. Construye la imagen Docker de la API con el Dockerfile del repo.
-  2. La importa en el registro de imágenes (containerd) del nodo k3s.
+  2. La importa en el registro de imÃ¡genes (containerd) del nodo k3s.
   3. Aplica los manifiestos de floci/k8s/ (ConfigMap, Secret, PostgreSQL,
-     Deployment con 2 réplicas y Service).
-  4. Espera a que todo quede Running y verifica /health a través del Service.
+     Deployment con 2 rÃ©plicas y Service).
+  4. Espera a que todo quede Running y verifica /health a travÃ©s del Service.
 
   Requisito: haber corrido antes floci/crear-cluster.ps1.
-  Uso (desde la raíz del repo):
+  Uso (desde la raÃ­z del repo):
       powershell -ExecutionPolicy Bypass -File floci/desplegar-api.ps1
 #>
 
@@ -29,17 +29,17 @@ function Paso([string]$Texto) { Write-Host "`n==> $Texto" -ForegroundColor Cyan 
 # kubectl debe usar el perfil floci-voltrix, no credenciales sueltas.
 Remove-Item Env:AWS_ACCESS_KEY_ID, Env:AWS_SECRET_ACCESS_KEY -ErrorAction SilentlyContinue
 
-# --- 1. Clúster disponible ------------------------------------------------
-Paso "Verificando el clúster $Ctx"
+# --- 1. ClÃºster disponible ------------------------------------------------
+Paso "Verificando el clÃºster $Ctx"
 $null = kubectl --context $Ctx get nodes 2>&1
 if ($LASTEXITCODE -ne 0) {
-    throw "No hay conexión con el clúster. Corre primero: floci/crear-cluster.ps1"
+    throw "No hay conexiÃ³n con el clÃºster. Corre primero: floci/crear-cluster.ps1"
 }
 
 # --- 2. Imagen de la API --------------------------------------------------
 Paso "Construyendo la imagen $Image"
 docker build --platform linux/amd64 --provenance=false -t $Image $Repo
-Assert-Ok "Falló la construcción de la imagen"
+Assert-Ok "FallÃ³ la construcciÃ³n de la imagen"
 
 # --- 3. Importar la imagen en el nodo k3s -----------------------------------
 Paso "Buscando el contenedor del nodo k3s"
@@ -49,11 +49,11 @@ $candidatos = docker ps --format "{{.Names}}|{{.Image}}" |
     Where-Object { $_ -ne "voltrix-floci" }
 $Nodo = $candidatos | Where-Object { $_ -match $Ctx } | Select-Object -First 1
 if (-not $Nodo) { $Nodo = $candidatos | Select-Object -First 1 }
-if (-not $Nodo) { throw "No se encontró el contenedor k3s. Revisa con: docker ps" }
+if (-not $Nodo) { throw "No se encontrÃ³ el contenedor k3s. Revisa con: docker ps" }
 Write-Host "Nodo k3s: $Nodo"
 
 Paso "Importando la imagen en el registro del nodo k3s"
-docker save --platform linux/amd64 -o $TarLocal $Image
+docker save -o $TarLocal $Image
 Assert-Ok "No se pudo exportar la imagen"
 docker cp $TarLocal "${Nodo}:$TarNodo"
 Assert-Ok "No se pudo copiar la imagen al nodo"
@@ -71,28 +71,28 @@ $null = kubectl --context $Ctx -n $Ns get deployment pronostico-api 2>&1
 $yaExistia = ($LASTEXITCODE -eq 0)
 
 kubectl --context $Ctx apply -f k8s
-Assert-Ok "Falló kubectl apply"
+Assert-Ok "FallÃ³ kubectl apply"
 
-# Si el Deployment ya existía, se reinicia para tomar la imagen recién importada.
+# Si el Deployment ya existÃ­a, se reinicia para tomar la imagen reciÃ©n importada.
 if ($yaExistia) {
     kubectl --context $Ctx -n $Ns rollout restart deployment/pronostico-api
 }
 
 Paso "Esperando PostgreSQL"
 kubectl --context $Ctx -n $Ns rollout status deployment/voltrix-db --timeout=180s
-Assert-Ok "PostgreSQL no quedó listo. Revisa: kubectl -n $Ns describe pod -l app=voltrix-db"
+Assert-Ok "PostgreSQL no quedÃ³ listo. Revisa: kubectl -n $Ns describe pod -l app=voltrix-db"
 
-Paso "Esperando las 2 réplicas de la API"
+Paso "Esperando las 2 rÃ©plicas de la API"
 kubectl --context $Ctx -n $Ns rollout status deployment/pronostico-api --timeout=300s
-Assert-Ok "La API no quedó lista. Revisa: kubectl -n $Ns logs -l app=pronostico-api"
+Assert-Ok "La API no quedÃ³ lista. Revisa: kubectl -n $Ns logs -l app=pronostico-api"
 
 # --- 5. Evidencia ---------------------------------------------------------
 Paso "Pods y Services (kubectl get pods,svc)"
 kubectl --context $Ctx -n $Ns get pods,svc -o wide
 
-Paso "Prueba de /health a través del Service pronostico-api"
+Paso "Prueba de /health a travÃ©s del Service pronostico-api"
 kubectl --context $Ctx -n $Ns exec deploy/pronostico-api -- python -c "import urllib.request; print(urllib.request.urlopen('http://pronostico-api:8000/health', timeout=5).read().decode())"
 
-Write-Host "`nAPI desplegada en Floci EKS con 2 réplicas." -ForegroundColor Green
+Write-Host "`nAPI desplegada en Floci EKS con 2 rÃ©plicas." -ForegroundColor Green
 Write-Host "Para probarla desde tu PC:  kubectl --context $Ctx -n $Ns port-forward svc/pronostico-api 8080:8000"
 Write-Host "y abre http://localhost:8080/docs"
